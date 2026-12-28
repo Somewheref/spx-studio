@@ -1,6 +1,12 @@
 # SPX Studio
 
-在本机给有原稿的普通话、英文和中英混说音视频打轴。在同一个窗口查看字幕、字词、视频缩略图和波形，试听后修正时间。对齐使用 [SPX Aligner](https://github.com/Surd-AI-Research/spx-aligner)，需要提供实际读出的文字。
+**简体中文** · [English](README.en.md)
+
+用 [SPX Aligner](https://github.com/Surd-AI-Research/spx-aligner) 在本机把原稿和录音对齐，支持普通话、英语和中英混说。点一个字或单词就能回听，拖动波形上方的字幕和字词边缘可以微调时间。
+
+![SPX Studio 中文界面。南极光视频下方是字幕、字词、视频和音频波形轨道，右侧显示选中字词的时间。](docs/studio-zh.png)
+
+首次打开时，中文浏览器显示简体中文，其他浏览器显示英文。点击顶部地球图标旁的菜单切换语言，浏览器会记住选择。切换只改变界面，保留当前工程和字幕。要体验另一种语言的示例，先保存工程，再刷新页面。对齐时请按录音内容选择「语音语言」，也可以保留自动判断。
 
 ## 运行
 
@@ -53,6 +59,6 @@ node tests/browser.cjs
 
 ## 示例和鸣谢
 
-- 视频取自 NASA [Aurora Australis as seen from ISS](https://svs.gsfc.nasa.gov/31281/)，ISS Expedition 67，NASA Earth Science and Remote Sensing Unit, Johnson Space Center。示例截取并裁切画面、调整亮度和饱和度，配以本机 Microsoft Huihui Desktop 合成的中文测试旁白。NASA 未参与本软件制作或背书。
-- `public/aurora.txt` 是原稿，`public/aurora.json` 是 SPX Fast 的初始时间。打开时读取已有结果，点击「智能对齐」重新推理。播放器和模型重采样有细微差异。
+- 视频取自 NASA [Aurora Australis as seen from ISS](https://svs.gsfc.nasa.gov/31281/)，ISS Expedition 67，NASA Earth Science and Remote Sensing Unit, Johnson Space Center。示例截取并裁切画面、调整亮度和饱和度。中英文测试旁白分别由本机 Microsoft Huihui Desktop 和 Microsoft Zira Desktop 合成。NASA 未参与本软件制作或背书。
+- [中文原稿](public/aurora.txt)和[英文原稿](public/aurora-en.txt)各有一份同名 JSON，存放 SPX Fast 的初始时间。打开时读取已有结果，点击「智能对齐」重新推理。播放器和模型重采样有细微差异。
 - 图标取自 [Lucide](https://lucide.dev/)，许可见 [LUCIDE-LICENSE.txt](LUCIDE-LICENSE.txt)。编辑工作流参考 [MAW](https://github.com/Moyf/moys-asr-workflow)、[Nosub](https://github.com/patui/Nosub) 和 [MioSub](https://github.com/corvo007/MioSub)。

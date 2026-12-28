@@ -3,10 +3,51 @@ import test from 'node:test'
 import {readFileSync} from 'node:fs'
 import {editEdge, editWord, fromSPX, locate, merge, parseTime, serialize, split, stamp, validate} from '../public/project.mjs'
 import {ass} from '../public/ass.mjs'
+import {cueCount, messages, preferredLocale, setLocale, wordCount} from '../public/i18n.mjs'
 
 const data = JSON.parse(readFileSync(new URL('../public/aurora.json',import.meta.url)))
 const duration = 17571
 const example = () => fromSPX(data,duration)
+test('saved interface language takes priority, with an English fallback',()=>{
+  assert.equal(preferredLocale(null,'zh-CN'),'zh')
+  assert.equal(preferredLocale(null,'zh-Hant'),'zh')
+  assert.equal(preferredLocale('zh','en-US'),'zh')
+  assert.equal(preferredLocale('en','zh-CN'),'en')
+  assert.equal(preferredLocale('other','de-DE'),'en')
+})
+test('both locales provide all labels, server errors and the same placeholders',()=>{
+  for(const [key,[zh,en]] of Object.entries(messages)){
+    assert.ok(zh && en,key)
+    assert.doesNotMatch(en,/\p{Script=Han}/u,key)
+    const tokens=s=>(s.match(/\{\w+\}/g)||[]).sort()
+    assert.deepEqual(tokens(zh),tokens(en),key)
+  }
+  const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8')
+  const server=readFileSync(new URL('../studio.py',import.meta.url),'utf8')
+  for(const [,key] of html.matchAll(/data-(?:msg|tip|aria|placeholder)="(\w+)"/g))assert.ok(messages[key],key)
+  for(const [,key] of server.matchAll(/(?:InputError\(|"code": )"(\w+)"/g))assert.ok(messages[key],key)
+})
+test('interface language changes counts and validation without changing exported text',()=>{
+  const rows=example(),srt=serialize(rows,'srt',duration)
+  try {
+    setLocale('en')
+    assert.equal(cueCount(1),'1 subtitle')
+    assert.equal(wordCount(2),'2 words')
+    assert.throws(()=>split(rows,0,0),/Move the playhead/)
+    assert.equal(serialize(rows,'srt',duration),srt)
+  } finally { setLocale('zh') }
+  assert.equal(wordCount(2),'2 个字词')
+  assert.throws(()=>split(rows,0,0),/播放头/)
+})
+test('English demo preserves each word and line of the spoken script',()=>{
+  const en=JSON.parse(readFileSync(new URL('../public/aurora-en.json',import.meta.url)))
+  const script=readFileSync(new URL('../public/aurora-en.txt',import.meta.url),'utf8').trim().replaceAll('\r','')
+  const rows=fromSPX(en,duration)
+  assert.equal(rows.length,7)
+  assert.equal(rows.map(r=>r.t).join('\n'),script)
+  assert.equal(rows.flatMap(r=>r.w).length,39)
+  assert.equal(rows[1].w[2].t,'lights')
+})
 test('sample retains all spoken characters, line breaks and punctuation',()=>{
   const rows=example()
   assert.equal(rows.length,7)

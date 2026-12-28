@@ -27,6 +27,10 @@ def discover():
                                             if pointer.exists() else CACHE / "model")
 
 
+class InputError(ValueError):
+    """Stable error identifiers mapped to the interface language by the client."""
+
+
 def infer(options, samples):
     global engine
     import numpy as np
@@ -38,14 +42,14 @@ def infer(options, samples):
     quality = options["quality"]
     language = options["language"]
     if quality not in ("fast", "balanced", "pro") or language not in ("auto", "zh", "en", "mixed"):
-        raise ValueError("请检查对齐参数")
+        raise InputError("badOptions")
     pcm = np.frombuffer(samples, dtype="<f4").copy()
     if not 1600 <= len(pcm) <= 16000 * 1800 or not np.isfinite(pcm).all():
-        raise ValueError("请使用 0.1 秒至 30 分钟的有效音轨")
+        raise InputError("badTrack")
     if not isinstance(text, str) or not text.strip() or len(text) > min(70000, len(pcm) // 120 + 80):
-        raise ValueError("请检查原稿长度")
+        raise InputError("scriptLength")
     if ACTION_RE.search(text) or not units(text):
-        raise ValueError("请只保留实际读出的文字，去掉非语音标记")
+        raise InputError("spokenOnly")
     if engine is None:
         torch.set_num_threads(4)
         engine = ForcedAligner(config.model, device=config.device, quality=quality)
@@ -90,22 +94,24 @@ class Handler(BaseHTTPRequestHandler):
                 self.headers.get("Content-Type") != "application/octet-stream"):
             return self.respond(403, {})
         if not available:
-            return self.respond(503, {"error": "未找到 SPX 运行环境或权重，请按 README 配置后重启。"})
+            return self.respond(503, {"code": "missingModel"})
         if not busy.acquire(False):
-            return self.respond(409, {"error": "正在对齐另一段音频，请稍后再试。"})
+            return self.respond(409, {"code": "modelBusy"})
         try:
             self.connection.settimeout(60)
             size = int(self.headers.get("Content-Length", "0"))
             if not 8 < size <= 115_600_004:
-                raise ValueError("音轨超出长度限制")
+                raise InputError("trackLimit")
             header, = struct.unpack("<I", self.rfile.read(4))
             if not 1 < header <= min(400000, size - 8) or (size - header - 4) % 4:
-                raise ValueError("音频格式错误")
+                raise InputError("trackFormat")
             opts = json.loads(self.rfile.read(header))
             data = self.rfile.read(size - header - 4)
             if len(data) != size - header - 4:
-                raise ValueError("音频数据不完整")
+                raise InputError("incomplete")
             self.respond(200, infer(opts, data))
+        except InputError as e:
+            self.respond(400, {"code": str(e)})
         except (ValueError, TypeError, KeyError, RuntimeError, ImportError, OSError, struct.error) as e:
             self.respond(400, {"error": str(e)[:260]})
         finally:

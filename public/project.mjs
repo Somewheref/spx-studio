@@ -1,3 +1,5 @@
+import {t as msg} from './i18n.mjs'
+
 // The editor uses integer milliseconds. SPX exchanges seconds.
 export const clamp = (x, min, max) => Math.max(min, Math.min(max, x))
 export const pad = n => String(n).padStart(2, '0')
@@ -29,7 +31,7 @@ export function locate(t, words) {
 export function fromSPX(data, duration) {
   const text = data.text.trim()
   const words = locate(text, data.words.map(x => ({t:x.word, s:Math.round(x.start*1000), e:Math.min(duration,Math.round(x.end*1000))})))
-  if (!words.length) throw Error('原稿与字词不匹配，请检查原稿。')
+  if (!words.length) throw Error(msg('mismatch'))
   const rows = []
   let start = 0, pos = 0
   words.forEach((w,i) => {
@@ -48,17 +50,17 @@ export function fromSPX(data, duration) {
   return rows
 }
 export function validate(rows, duration) {
-  if (!Array.isArray(rows) || rows.length > 10000 || !Number.isFinite(duration)) throw Error('工程数据无效')
+  if (!Array.isArray(rows) || rows.length > 10000 || !Number.isFinite(duration)) throw Error(msg('projectData'))
   let end = 0
   for (const row of rows) {
     if (!Number.isInteger(row.s) || !Number.isInteger(row.e) || row.s < end || row.e <= row.s ||
         row.e > duration || typeof row.t !== 'string' || !row.t.trim() || !Array.isArray(row.w))
-      throw Error('请检查字幕内容或重叠的时间。')
+      throw Error(msg('invalidCue'))
     let prev = row.s
     for (const w of row.w) {
       if (!Number.isInteger(w.s) || !Number.isInteger(w.e) || w.s < prev || w.e <= w.s ||
           w.e > row.e || !Number.isInteger(w.a) || !Number.isInteger(w.b) || !w.t || row.t.slice(w.a,w.b) !== w.t)
-        throw Error('字词时间或文本无效')
+        throw Error(msg('invalidWord'))
       prev=w.e
     }
     end=row.e
@@ -92,10 +94,10 @@ export function editWord(row, i, edge, value) {
 }
 export function split(rows, i, at) {
   const r=rows[i]
-  if (!r || at<=r.s || at>=r.e) throw Error('先把播放头移到选中字幕内部')
+  if (!r || at<=r.s || at>=r.e) throw Error(msg('splitInside'))
   let cut, time, l=[], h=[]
   if (r.w.length) {
-    if (r.w.length<2) throw Error('只剩一个字词，无法继续拆分')
+    if (r.w.length<2) throw Error(msg('singleWord'))
     let k=1
     for (let j=2;j<r.w.length;j++)
       if (Math.abs(r.w[j].s-at)<Math.abs(r.w[k].s-at)) k=j
@@ -105,7 +107,7 @@ export function split(rows, i, at) {
     h=r.w.slice(k)
   } else {
     const letters=Array.from(r.t)
-    if (letters.length<2) throw Error('字幕太短')
+    if (letters.length<2) throw Error(msg('tooShort'))
     cut=letters.slice(0,clamp(Math.round(letters.length*(at-r.s)/(r.e-r.s)),1,letters.length-1)).join('').length
     time=at
   }
@@ -115,7 +117,7 @@ export function split(rows, i, at) {
 }
 export function merge(rows,i) {
   const a=rows[i], b=rows[i+1]
-  if (!b) throw Error('没有下一条字幕')
+  if (!b) throw Error(msg('noNext'))
   const t = a.t + (/[a-z0-9.,!?]$/i.test(a.t) && /^[a-z0-9]/i.test(b.t)?' ':'') + b.t
   rows.splice(i,2,{s:a.s,e:b.e,t,w:locate(t,[...a.w,...b.w])})
 }

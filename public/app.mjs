@@ -1,6 +1,7 @@
 import {clamp,pad,stamp,parseTime,locate,fromSPX,validate,editEdge,editWord,split,merge,serialize} from './project.mjs'
 
 import {ass} from './ass.mjs'
+import {locale, preferredLocale, setLocale, t as msg, cueCount, wordCount} from './i18n.mjs'
 const $ = id => document.getElementById(id)
 const make = (type, cls='', text='') => {
   const el=document.createElement(type)
@@ -15,7 +16,37 @@ const colors=['#c1a2ff','#ffdb71','#63ebcb','#ffffff']
 let duration=0, file, source, pcm, frames=[], rows=[], selected=0, position=0
 let meta={}, color=colors[0], ready=false, snapping=true, captions=true, looping=false
 let dragging, endpoint, active=-1, wordIndex=-1, undo=[], redo=[], dirty=false
-let timer, anim, frameJob=0
+let timer, anim, frameJob=0, modelStatus, demoFailed=false
+const localeKey='spx-studio.locale'
+let preference
+try { preference=localStorage.getItem(localeKey) } catch {} // Storage may be blocked.
+setLocale(preferredLocale(preference,navigator.language))
+
+function updateStatus(){
+  if(demoFailed) $('status').textContent=msg('sampleFailed')
+  else if(modelStatus) $('status').textContent=modelStatus.ready
+    ?msg('online',{device:modelStatus.device.toUpperCase()}):msg('offline')
+}
+function translateUI(){
+  document.documentElement.lang=locale==='zh'?'zh-CN':'en'
+  $('locale').value=locale
+  for(const el of document.querySelectorAll('[data-msg]')) el.textContent=msg(el.dataset.msg)
+  for(const el of document.querySelectorAll('[data-tip]')) el.title=msg(el.dataset.tip)
+  for(const el of document.querySelectorAll('[data-aria]')) el.setAttribute('aria-label',msg(el.dataset.aria))
+  for(const el of document.querySelectorAll('[data-placeholder]')) el.placeholder=msg(el.dataset.placeholder)
+  updateStatus()
+  if(!ready) return
+  if(!media.videoWidth && file) $('resolution').textContent=msg('audio')
+  $('toast').style.opacity=0
+  draw()
+  drawTracks()
+}
+$('locale').onchange=()=>{
+  setLocale($('locale').value)
+  try { localStorage.setItem(localeKey,locale) } catch {}
+  translateUI()
+  $('locale').blur()
+}
 const row=()=>rows[selected]
 const clone=x=>structuredClone(x)
 function toast(s){
@@ -81,7 +112,7 @@ function renderList(){
     btn.ondblclick=()=>playRange(r.s,r.e)
     list.append(btn)
   })
-  if(!list.childElementCount) list.append(make('div','empty',query?'没有匹配的字幕':'点击「智能对齐」导入原稿'))
+  if(!list.childElementCount) list.append(make('div','empty',query?msg('noMatches'):msg('emptyList')))
   $('count').textContent=rows.length
 }
 function displaySelection(follow=true){
@@ -98,11 +129,11 @@ function displaySelection(follow=true){
   if(document.activeElement!==$('edit'))$('edit').value=r.t
   $('start').value=stamp(r.s)
   $('end').value=stamp(r.e)
-  $('wordCount').textContent=r.w.length?r.w.length+' 个字词':'待重新对齐'
+  $('wordCount').textContent=r.w.length?wordCount(r.w.length):msg('pending')
   $('words').replaceChildren()
   r.w.forEach((w,j)=>{
     const btn=make('button','',w.t)
-    btn.title='试听 '+w.t+' · '+stamp(w.s)+' – '+stamp(w.e)
+    btn.title=msg('playWord',{word:w.t})+' · '+stamp(w.s)+' – '+stamp(w.e)
     btn.onclick=()=>playRange(w.s,w.e)
     btn.onmouseenter=()=>wordLabel(w)
     btn.onmouseleave=()=>wordLabel(row()?.w[wordIndex])
@@ -115,7 +146,7 @@ function wordLabel(w){
   if(!row()) return
   $('wordInfo').replaceChildren()
   if(w) $('wordInfo').textContent=stamp(w.s)+' → '+stamp(w.e)+' · '+(w.e-w.s)+' ms'
-  else $('wordInfo').append(make('span','',row().w.length?'点击字词试听，拖动下方字词边缘微调':'文字已修改，重新对齐后可逐字试听'))
+  else $('wordInfo').append(make('span','',row().w.length?msg('wordHint'):msg('realignHint')))
 }
 function paintWord(){
   if(!row()) return
@@ -132,7 +163,7 @@ function draw(){
   renderList()
   renderClips()
   displaySelection()
-  $('stats').textContent=rows.length+' 条字幕  ·  '+rows.reduce((n,r)=>n+r.w.length,0)+' 个字词'+(meta.quality?'  ·  '+meta.quality[0].toUpperCase()+meta.quality.slice(1):'')
+  $('stats').textContent=cueCount(rows.length)+'  ·  '+wordCount(rows.reduce((n,r)=>n+r.w.length,0))+(meta.quality?'  ·  '+meta.quality[0].toUpperCase()+meta.quality.slice(1):'')
   update()
 }
 function pick(i, t=rows[i]?.s){
@@ -156,7 +187,7 @@ $('edit').onchange=()=>{
     const r=row()
     r.t=t
     r.w=locate(t,r.w)
-    if(!r.w.length && t) toast('字幕已修改 · 重新对齐可更新字词时间')
+    if(!r.w.length && t) toast(msg('edited'))
   })
 }
 for(const [id,side] of [['start','s'],['end','e']]){
@@ -164,15 +195,15 @@ for(const [id,side] of [['start','s'],['end','e']]){
   $(id).onchange=()=>{
     const t=parseTime($(id).value)
     change(()=>{
-      if(!Number.isFinite(t)) throw Error('时间格式应为 00:00.000')
+      if(!Number.isFinite(t)) throw Error(msg('badTime'))
       editEdge(rows,selected,side,t,duration)
-      if(t!==row()[side])throw Error('不能越过相邻字幕或剪掉完整字词')
+      if(t!==row()[side])throw Error(msg('overlap'))
     })
   }
 }
 $('split').onclick=()=>{
   pause()
-  change(()=>{const time=split(rows,selected,position);selected++;seek(time);toast('已拆分字幕')})
+  change(()=>{const time=split(rows,selected,position);selected++;seek(time);toast(msg('splitDone'))})
 }
 $('merge').onclick=()=>{pause();change(()=>merge(rows,selected))}
 $('remove').onclick=()=>{pause();change(()=>{rows.splice(selected,1);selected=clamp(selected,0,Math.max(0,rows.length-1))})}
@@ -182,12 +213,12 @@ $('new').onclick=()=>{
     let i=rows.findIndex(r=>r.s>position)
     if(i<0)i=rows.length
     const e=Math.min(position+2000,rows[i]?.s??duration)
-    if((rows[i-1]?.e??0)>position||e-position<40)throw Error('请在两句之间的空白处新增字幕')
-    rows.splice(i,0,{s:position,e,t:'新字幕',w:[]})
+    if((rows[i-1]?.e??0)>position||e-position<40)throw Error(msg('needGap'))
+    rows.splice(i,0,{s:position,e,t:msg('newCue'),w:[]})
     selected=i
     $('filter').value=''
   })
-  if(row()?.t==='新字幕')$('edit').select()
+  if(row()?.t===msg('newCue'))$('edit').select()
 }
 function paintSubtitle(r){
   const el=$('subtitle')
@@ -209,7 +240,7 @@ colors.forEach((val,i)=>{
   const btn=make('button')
   btn.style.background=val
   btn.dataset.color=val
-  btn.title=['薰衣草','琥珀','薄荷','白色'][i]
+  btn.dataset.tip=['lavender','amber','mint','white'][i]
   btn.onclick=()=>{color=val;$('karaoke').checked=true;paintStyle();dirty=true}
   $('colors').append(btn)
 })
@@ -263,7 +294,7 @@ async function start(){
     $('play').innerHTML=icon('pause')
     cancelAnimationFrame(anim)
     anim=requestAnimationFrame(tick)
-  }catch(e){if(e.name!=='AbortError')toast('浏览器无法播放这段媒体')}
+  }catch(e){if(e.name!=='AbortError')toast(msg('playFailed'))}
 }
 function playRange(s,e){pause();seek(s);endpoint=e;reveal();start()}
 function toggle(){
@@ -338,7 +369,7 @@ function drawTracks(){
     }
   }else{
     f.fillStyle='#878797'; f.font='12px Segoe UI'
-    f.fillText(media.videoWidth?'正在提取画面…':'纯音频',14,fh*.6)
+    f.fillText(media.videoWidth?msg('thumbnails'):msg('audioOnly'),14,fh*.6)
   }
 }
 function place(el,r){
@@ -358,7 +389,9 @@ function renderClips(){
     const start=make('div','handle'),end=make('div','handle')
     start.dataset.edge='s'
     end.dataset.edge='e'
-    el.append(start,make('span','',isWord&&(r.e-r.s)*px<10?'':r.t),end)
+    const longWord=isWord && r.t.length>1
+    const tooNarrow=isWord && (r.e-r.s)*px<(longWord?22:10)
+    el.append(start,make('span',longWord?'word-label':'',tooNarrow?'':r.t),end)
     return el
   }
   rows.forEach((r,i)=>{
@@ -464,10 +497,10 @@ strip.onpointerup=e=>{
 function once(el,event){
   return new Promise((resolve,reject)=>{
     const ctrl=new AbortController(),opts={once:true,signal:ctrl.signal}
-    const timer=setTimeout(()=>{ctrl.abort();reject(Error('读取媒体超时'))},20000)
+    const timer=setTimeout(()=>{ctrl.abort();reject(Error(msg('timeout')))},20000)
     function finish(err){clearTimeout(timer);ctrl.abort();err?reject(err):resolve()}
     el.addEventListener(event,()=>finish(),opts)
-    el.addEventListener('error',()=>finish(Error('无法解码，请尝试 H.264 / AAC MP4 或 WAV')),opts)
+    el.addEventListener('error',()=>finish(Error(msg('decode'))),opts)
   })
 }
 async function thumbnails(job,url){
@@ -493,14 +526,14 @@ async function thumbnails(job,url){
   }finally{tmp.removeAttribute('src');tmp.load()}
 }
 async function prepare(blob){
-  if(!blob.size || blob.size>512*1024*1024)throw Error('请选择小于 512 MB 的非空文件')
+  if(!blob.size || blob.size>512*1024*1024)throw Error(msg('sizeLimit'))
   const url=URL.createObjectURL(blob)
   const test=make('video')
   test.preload='metadata'
   test.src=url
   try{
     await once(test,'loadedmetadata')
-    if(!Number.isFinite(test.duration)||test.duration>1800 || test.duration<.1)throw Error('请使用 0.1 秒至 30 分钟的音视频')
+    if(!Number.isFinite(test.duration)||test.duration>1800 || test.duration<.1)throw Error(msg('durationLimit'))
     const samples=await new OfflineAudioContext(1,1,16000).decodeAudioData(await blob.arrayBuffer())
     const wave=new Float32Array(samples.length)
     for(let channel=0;channel<samples.numberOfChannels;channel++){
@@ -508,7 +541,7 @@ async function prepare(blob){
       for(let i=0;i<data.length;i++)wave[i]+=data[i]/samples.numberOfChannels
     }
     return {url,blob,wave,dur:Math.round(test.duration*1000)}
-  }catch(err){URL.revokeObjectURL(url);throw Error(err.name==='EncodingError'?'无法读取音轨，请转换为 WAV 或带 AAC 的 MP4。':err.message)}
+  }catch(err){URL.revokeObjectURL(url);throw Error(err.name==='EncodingError'?msg('audioFailed'):err.message)}
   finally{test.removeAttribute('src');test.load()}
 }
 async function mount(data,project){
@@ -532,10 +565,10 @@ async function mount(data,project){
   await once(media,'loadedmetadata')
   media.playbackRate=+$('speed').value
   const isVideo=media.videoWidth>0
-  $('resolution').textContent=isVideo?media.videoWidth+' × '+media.videoHeight:'Audio'
+  $('resolution').textContent=isVideo?media.videoWidth+' × '+media.videoHeight:msg('audio')
   $('sound').style.display=isVideo?'none':'flex'
   $('sound').lastElementChild.textContent=file.name
-  if(isVideo) thumbnails(frameJob,source).catch(()=>toast('缩略图读取失败，仍可播放'))
+  if(isVideo) thumbnails(frameJob,source).catch(()=>toast(msg('thumbFailed')))
   sizePicture()
   seek(project.position??0)
   draw()
@@ -561,16 +594,16 @@ $('save').onclick=()=>{
     color,font:+$('font').value,karaoke:$('karaoke').checked}
   download(new Blob(['SPX1',...pack(project),file]),'spx')
   dirty=false
-  toast('已导出工程文件 · 可从「导入」重新打开')
+  toast(msg('saved'))
 }
 async function unpack(f){
   const view=new DataView(await f.slice(0,8).arrayBuffer())
   const n=view.getUint32(4,true)
-  if(view.getUint32(0)!==0x53505831||n>16000000||n+8>=f.size)throw Error('无法打开该工程文件')
+  if(view.getUint32(0)!==0x53505831||n>16000000||n+8>=f.size)throw Error(msg('openFailed'))
   const p=JSON.parse(await f.slice(8,8+n).text())
   if(p.version!==1 || typeof p.name!=='string'||typeof p.filename!=='string'||!Number.isInteger(p.position)
     ||!Number.isInteger(p.selected)||!Array.isArray(p.rows)||typeof p.meta?.quality!=='string'&&p.meta?.quality!=null)
-    throw Error('工程格式不正确')
+    throw Error(msg('invalidProject'))
   const blob=new File([f.slice(8+n)],p.filename,{type:p.mime})
   const data=await prepare(blob)
   try{await mount(data,p)}catch(e){URL.revokeObjectURL(data.url);throw e}
@@ -579,9 +612,9 @@ let submitting=false
 function dialog(title,body,action,done){
   pause()
   $('fields').innerHTML=body
-  $('dialogTitle').textContent=title
+  $('dialogTitle').textContent=msg(title)
   $('error').textContent=''
-  $('confirm').textContent=action
+  $('confirm').textContent=msg(action)
   $('cancel').hidden=!done
   $('dialog').showModal()
   $('form').onsubmit=async e=>{
@@ -590,7 +623,7 @@ function dialog(title,body,action,done){
     submitting=true
     $('error').textContent=''
     $('confirm').disabled=true
-    $('confirm').textContent=action==='开始对齐'?'正在对齐…':'处理中…'
+    $('confirm').textContent=action==='begin'?msg('busy'):msg('working')
     if($('script'))$('confirm').insertAdjacentHTML('afterbegin',icon('loader-circle'))
     $('fields').inert=true
     try{
@@ -600,16 +633,16 @@ function dialog(title,body,action,done){
     finally{
       submitting=false;$('fields').inert=false
       $('confirm').disabled=false
-      $('confirm').textContent=action
+      $('confirm').textContent=msg(action)
     }
   }
 }
 $('dialog').oncancel=e=>{if(submitting)e.preventDefault()}
 $('close').onclick=$('cancel').onclick=()=>{if(!submitting)$('dialog').close()}
 $('project').onclick=()=>{
-  dialog('工程名称','<input id="rename" maxlength="100" required>','确定',()=>{
+  dialog('projectName','<input id="rename" maxlength="100" required>','ok',()=>{
     const name=$('rename').value.trim()
-    if(!name)throw Error('请填写工程名称')
+    if(!name)throw Error(msg('nameRequired'))
     $('name').textContent=name;dirty=true
   })
   $('rename').value=$('name').textContent
@@ -617,54 +650,54 @@ $('project').onclick=()=>{
 }
 $('export').onclick=()=>{
   if(!rows.length)return
-  dialog('导出字幕',`
-    <label class="option"><input type="radio" name="format" value="srt" checked><strong>SRT</strong>通用字幕 · 剪辑软件</label>
-    <label class="option"><input type="radio" name="format" value="ass"><strong>ASS</strong>样式字幕 · 保留逐字高亮</label>
-    <label class="option"><input type="radio" name="format" value="vtt"><strong>WebVTT</strong>网页播放器字幕</label>
-    <label class="option"><input type="radio" name="format" value="json"><strong>JSON</strong>字幕分段与字词起止时间（秒）</label>
+  dialog('export',`
+    <label class="option"><input type="radio" name="format" value="srt" checked><strong>SRT</strong>${msg('srt')}</label>
+    <label class="option"><input type="radio" name="format" value="ass"><strong>ASS</strong>${msg('ass')}</label>
+    <label class="option"><input type="radio" name="format" value="vtt"><strong>WebVTT</strong>${msg('vtt')}</label>
+    <label class="option"><input type="radio" name="format" value="json"><strong>JSON</strong>${msg('json')}</label>
     <p id="detail"></p>
-    <p>ASS 会保留高亮颜色与字号。实际显示效果取决于播放器和字体。</p>`,'导出文件',()=>{
+    <p>${msg('assHint')}</p>`,'exportFile',()=>{
       const fmt=document.querySelector('input[name="format"]:checked').value
       const content=fmt==='ass'?ass(rows,duration,{font:+$('font').value,color,karaoke:$('karaoke').checked,
         aspect:media.videoWidth/media.videoHeight||16/9}):serialize(rows,fmt,duration)
       download(new Blob([content],{type:fmt==='json'?'application/json':'text/plain;charset=utf-8'}),fmt)
-      toast('已导出 '+fmt.toUpperCase()+' · '+rows.length+' 条字幕')
+      toast(msg('exported',{format:fmt.toUpperCase()})+' · '+cueCount(rows.length))
     })
   const pending=rows.filter(r=>!r.w.length).length
-  $('detail').textContent=rows.length+' 条字幕 · '+stamp(duration)+(pending?' · '+pending+' 条未对齐，JSON 仅保留句级时间。':'')
+  $('detail').textContent=cueCount(rows.length)+' · '+stamp(duration)+(pending?' · '+msg('untimed',{n:pending}):'')
 }
 async function align(wave,dur){
   const text=$('script').value.trim()
-  if(!text) throw Error('请粘贴与录音一致的原稿')
+  if(!text) throw Error(msg('scriptRequired'))
   const opts={text,quality:$('quality').value,language:$('language').value}
   const res=await fetch('/api/align',{method:'POST',body:new Blob([...pack(opts),wave],{type:'application/octet-stream'})})
   const data=await res.json()
-  if(!res.ok)throw Error(data.error||'无法对齐')
+  if(!res.ok)throw Error(data.code?msg(data.code):data.error||msg('alignFailed'))
   return {rows:fromSPX(data,dur),meta:{language:data.language,quality:data.quality,device:data.device}}
 }
 function alignDialog(importing=false,drop=null){
   let next=drop
-  const pick=importing?`<input type="file" id="mediaFile" hidden accept="audio/*,video/*,.spx"><button type="button" id="pick">${icon('file-up')}<span id="picked">选择音视频或 .spx 工程</span></button><p>建议 MP4（H.264 / AAC）、WAV 或 MP3，最多 30 分钟 / 512 MB。</p>`:''
-  dialog(importing?'导入媒体或工程':'SPX 智能对齐',pick+`
+  const pick=importing?`<input type="file" id="mediaFile" hidden accept="audio/*,video/*,.spx"><button type="button" id="pick">${icon('file-up')}<span id="picked">${msg('pick')}</span></button><p>${msg('fileHint')}</p>`:''
+  dialog(importing?'importTitle':'alignTitle',pick+`
     <div id="options">
-    <div class="line"><label for="script">配音原稿</label><div class="spacer"></div><button type="button" id="loadText" class="tiny">${icon('file-text')}读取 TXT</button>
+    <div class="line"><label for="script">${msg('script')}</label><div class="spacer"></div><button type="button" id="loadText" class="tiny">${icon('file-text')}${msg('loadText')}</button>
     <input type="file" id="txt" accept=".txt" hidden></div>
-    <textarea id="script" rows="7" maxlength="70000" placeholder="粘贴实际说出的文字，可按行划分字幕。"></textarea>
+    <textarea id="script" rows="7" maxlength="70000" placeholder="${msg('placeholder')}"></textarea>
     <div class="times">
-      <label>语言<select id="language"><option value="auto">自动判断</option><option value="zh">普通话</option><option value="en">英语</option><option value="mixed">中英混说</option></select></label>
-      <label>对齐模式<select id="quality"><option value="fast">Fast · 快速</option><option value="balanced">Balanced · 均衡</option><option value="pro">Pro · 精细</option></select></label>
+      <label>${msg('speechLanguage')}<select id="language"><option value="auto">${msg('auto')}</option><option value="zh">${msg('mandarin')}</option><option value="en">${msg('english')}</option><option value="mixed">${msg('mixed')}</option></select></label>
+      <label>${msg('quality')}<select id="quality"><option value="fast">${msg('fast')}</option><option value="balanced">${msg('balanced')}</option><option value="pro">${msg('pro')}</option></select></label>
     </div>
-    <p>${importing?'留空原稿可先导入媒体。':'重新对齐会替换当前时间轴，可用撤销恢复。'}仅在本机处理，首次加载模型需要一些时间。</p></div>
-    ${importing&&dirty?'<p>导入将替换当前工程，请先保存未导出的修改。</p>':''}` ,importing?'导入':'开始对齐',async()=>{
+    <p>${importing?msg('importHint'):msg('replaceHint')} ${msg('localHint')}</p></div>
+    ${importing&&dirty?`<p>${msg('dirty')}</p>`:''}`,importing?'open':'begin',async()=>{
       if(importing){
-        if(!next)throw Error('请先选择文件')
+        if(!next)throw Error(msg('fileRequired'))
         if(/\.spx$/i.test(next.name))return unpack(next)
         const d=await prepare(next)
         try{
           const result=$('script').value.trim()?await align(d.wave,d.dur):{rows:[]}
           await mount(d,{...result,name:next.name.replace(/\.[^.]+$/,'')})
           dirty=!!rows.length
-          toast(rows.length?'对齐完成 · '+rows.length+' 条字幕':'媒体已导入 · 可点击智能对齐添加原稿')
+          toast(rows.length?msg('aligned')+' · '+cueCount(rows.length):msg('imported'))
         }catch(e){URL.revokeObjectURL(d.url);throw e}
       }else{
         const result=await align(pcm,duration)
@@ -675,7 +708,7 @@ function alignDialog(importing=false,drop=null){
         seek(position,true)
         selected=active>=0?active:0
         draw()
-        toast('对齐完成 · '+rows.length+' 条字幕 · '+rows.reduce((s,r)=>s+r.w.length,0)+' 个字词')
+        toast(msg('aligned')+' · '+cueCount(rows.length)+' · '+wordCount(rows.reduce((s,r)=>s+r.w.length,0)))
       }
     })
   if(!importing){
@@ -701,11 +734,11 @@ window.ondrop=e=>{
   e.preventDefault()
   if(e.dataTransfer.files.length&&!$('dialog').open)alignDialog(true,e.dataTransfer.files[0])
 }
-$('keys').onclick=()=>dialog('键盘快捷键',[
-  ['播放 / 暂停','Space'],['上一句 / 下一句','↑  ↓'],['前后移动 40 毫秒','←  →'],['前后移动 1 秒','Shift + ← / →'],
-  ['拆分字幕 / 合并下一句','S / J'],['删除所选字幕','Delete'],['搜索字幕','Ctrl F'],['缩放时间轴','Ctrl + 滚轮'],
-  ['保存工程','Ctrl S'],['撤销 / 重做','Ctrl Z / Ctrl Shift Z']
-].map(([label,key])=>'<div class="line">'+label+'<div class="spacer"></div><kbd>'+key+'</kbd></div>').join(''),'知道了')
+$('keys').onclick=()=>dialog('shortcuts',[
+  [msg('toggle'),'Space'],[msg('navigate'),'↑  ↓'],[msg('step'),'←  →'],[msg('jump'),'Shift + ← / →'],
+  [msg('cutJoin'),'S / J'],[msg('delete'),'Delete'],[msg('search'),'Ctrl F'],[msg('zoomKeys'),msg('wheel')],
+  [msg('save'),'Ctrl S'],[msg('undoRedo'),'Ctrl Z / Ctrl Shift Z']
+].map(([label,key])=>'<div class="line">'+label+'<div class="spacer"></div><kbd>'+key+'</kbd></div>').join(''),'gotIt')
 window.onkeydown=e=>{
   if($('dialog').open||!ready||dragging)return
   const mod=e.metaKey||e.ctrlKey, k=e.key.toLowerCase()
@@ -727,11 +760,18 @@ window.onkeydown=e=>{
 }
 window.onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue=true}}
 async function init(){
-  const [status,result,blob]=await Promise.all([fetch('/api/status').then(r=>r.json()),fetch('/aurora.json').then(r=>r.json()),fetch('/aurora.mp4').then(r=>r.blob())])
-  $('status').textContent=status.ready?'SPX Aligner  ·  '+status.device.toUpperCase()+' 本地运行':'离线编辑 · 模型未配置'
+  translateUI()
+  // Choose a demo once per load. Changing the interface never replaces the current project.
+  const demo=locale==='en'?'aurora-en':'aurora'
+  const name=msg('demo')
+  const [status,result,blob]=await Promise.all([fetch('/api/status').then(r=>r.json()),
+    fetch('/'+demo+'.json').then(r=>r.json()),fetch('/'+demo+'.mp4').then(r=>r.blob())])
+  modelStatus=status
+  updateStatus()
   $('status').classList.toggle('off',!status.ready)
-  const data=await prepare(new File([blob],'Aurora.mp4',{type:'video/mp4'}))
-  await mount(data,{name:'南极光 · 轨道视角',rows:fromSPX(result,data.dur),selected:1,position:3410,meta:{quality:result.quality}})
+  const data=await prepare(new File([blob],demo==='aurora'?'Aurora.mp4':'Aurora-EN.mp4',{type:'video/mp4'}))
+  await mount(data,{name,rows:fromSPX(result,data.dur),selected:1,position:demo==='aurora'?3410:3640,meta:{quality:result.quality}})
+  if(demo==='aurora-en')zoom(25)
   ready=true
 }
-init().catch(e=>{toast(e.message);$('status').textContent='示例载入失败 · 请在 Chrome 或 Edge 中打开';ready=true})
+init().catch(e=>{toast(e.message);demoFailed=true;updateStatus();ready=true})
