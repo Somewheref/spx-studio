@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.py[cod]
+node_modules/
+*.spx
+*.safetensors
+.env
+output/
+.DS_Store
