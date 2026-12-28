@@ -1,64 +1,84 @@
 # SPX Studio
 
-**简体中文** · [English](README.en.md)
+**English** · [简体中文](README.zh-CN.md)
 
-用 [SPX Aligner](https://github.com/Surd-AI-Research/spx-aligner) 在本机把原稿和录音对齐，支持普通话、英语和中英混说。点一个字或单词就能回听，拖动波形上方的字幕和字词边缘可以微调时间。
+SPX Studio is a local subtitle editor built on [SPX Aligner](https://github.com/Surd-AI-Research/spx-aligner) by [Surd AI Research](https://github.com/Surd-AI-Research). The [model](https://huggingface.co/SurdAI/spx-aligner) matches the words in your script to the recording and returns timestamps for Mandarin characters and English words, including when a speaker switches between the two languages.
 
-![SPX Studio 中文界面。南极光视频下方是字幕、字词、视频和音频波形轨道，右侧显示选中字词的时间。](docs/studio-zh.png)
+Studio puts those timestamps on a timeline above the waveform. Click a word to hear it, drag its edges to fine-tune the timing, then export SRT, WebVTT, ASS or JSON.
 
-首次打开时，中文浏览器显示简体中文，其他浏览器显示英文。点击顶部地球图标旁的菜单切换语言，浏览器会记住选择。切换只改变界面，保留当前工程和字幕。要体验另一种语言的示例，先保存工程，再刷新页面。对齐时请按录音内容选择「语音语言」，也可以保留自动判断。
+![SPX Studio editing an English narration over the southern lights. The selected word is highlighted in the preview, inspector and timeline.](docs/studio-en.png)
 
-## 运行
+## Open the editor
 
-Windows 可双击 **Start Studio.cmd**。在终端也可运行以下命令。
+On Windows, double-click **Start Studio.cmd**. You can also run this command from the project folder.
 
 ```sh
 python studio.py --open
 ```
 
-在 Chrome 或 Edge 里打开 [127.0.0.1:8791](http://127.0.0.1:8791/)。用 Ctrl+C 停止。端口被占用时加 `--port 8792`。页面由 Python 本地服务提供，不需要 Node 或外部 CDN。没有模型时也可以编辑自带示例和已保存的工程。
+Open [127.0.0.1:8791](http://127.0.0.1:8791/) in Chrome or Edge. Press Ctrl+C in the terminal to stop the server. If the port is busy, add `--port 8792`. You can edit the built-in demo and reopen saved projects without installing the model. The editor runs without Node.js or a CDN.
 
-已有 SPX 技能环境时，Studio 复用它的 Python 和权重。新机器建议使用 Python 3.12。首次安装运行以下命令，下载 Python 依赖和约 885 MB 的[模型权重](https://huggingface.co/SurdAI/spx-aligner)。
+**Try the demo.** Click **lights** in the right panel to hear that word. Drag a word boundary in the timeline, then click **Play line** to check the change. Use **Export subtitles** to download the result.
+
+**Change the interface language.** Use the globe menu in the top bar to switch between English and Simplified Chinese. Studio remembers your choice in this browser. The default is Simplified Chinese for Chinese browser locales and English otherwise. Switching keeps the current project, text and timings intact. To load the other demo, save your work and reload the page. Choose **Spoken language** separately when aligning a recording.
+
+## Set up alignment
+
+If you already use the SPX Aligner skill, Studio can reuse its Python environment and model. On a new machine, start with Python 3.12. The setup command downloads the dependencies and about 885 MB of [model weights](https://huggingface.co/SurdAI/spx-aligner).
 
 ```sh
 python setup_spx.py
 python studio.py --open
 ```
 
-- 安装脚本优先使用 uv 选择 Python 3.12，否则用 Python 3.11–3.13 自带的 venv 和 pip。固定 SPX 0.1.0rc2，默认缓存目录为 `~/.cache/spx-aligner/0.1.0rc2`。
-- 已下载权重可用 `python setup_spx.py --model "/path/to/model"`。权重目录须包含 model.json、weights.safetensors 和 config/。启动时也可传 `--model`，或设置 `SPX_MODEL`。设置 `SPX_USE_CURRENT_PYTHON=1` 可跳过自动切换解释器。
-- 默认 CPU。使用 `--device cuda` 前请自行确认当前环境支持 CUDA。实测环境为 Windows、Chrome 和 CPU。
+- Setup uses uv with Python 3.12 when available. Otherwise it uses venv and pip with Python 3.11–3.13. It installs SPX 0.1.0rc2 under `~/.cache/spx-aligner/0.1.0rc2` by default.
+- To reuse weights, run `python setup_spx.py --model "/path/to/model"`. The folder must contain `model.json`, `weights.safetensors` and `config/`. You can also pass `--model` at launch or set `SPX_MODEL`. Set `SPX_USE_CURRENT_PYTHON=1` to keep the current interpreter.
+- CPU is the default. Use `--device cuda` only with a CUDA-enabled environment. Local testing used Windows, Chrome and CPU.
 
-## 打轴与校对
+## Edit your own recording
 
-1. 打开示例，或用「导入」选择一个音视频，粘贴原稿或加载 UTF-8 TXT。分行可指定断句，长句、长停顿还会自动拆分。跳过原稿可先看素材，再点「智能对齐」。Fast、Balanced、Pro 共用一份权重。
-2. 点字幕跳转，双击试听整句。右侧点单个字或英文单词可回听。空格播放，方向键上下切句、左右移动 40 毫秒，配合 Shift 移动一秒。模型也能给错稿分配时间，专名、数字、重复句请听一遍。
-3. 拖字幕中间会平移字幕和字词，两端手柄调整单句范围。移动相接的字词边缘会同时更新相邻边界。Ctrl + 滚轮缩放，Alt 暂停吸附。S 在最近字词边界拆分，J 与下一句合并，Delete 删除，Ctrl+Z 撤销，Ctrl+Shift+Z 重做。
-4. 修改字幕后点击编辑框外提交。只改标点一般能保留字词时间。修改读音对应的文本后，该句会标为待对齐，不会生成猜测的字词时间。「智能对齐」会替换全片时间轴，包括之前手调的边界，建议先保存工程。
-5. Ctrl+S 下载 `.spx` 工程。「导入」可重新打开，包含原媒体、字幕、样式与播放位置，分享时请留意媒体隐私。工程不含撤销历史。原文件不会被覆盖。
+1. Click **Import** and choose a video or audio file. Paste the words as spoken or load a UTF-8 TXT file. Use line breaks to start new subtitles. Studio also splits long lines and pauses. To preview the media first, leave the script blank and click **Align** later. Fast, Balanced and Pro share the same weights.
+2. Click a subtitle to seek or double-click it to play the line. Check names, numbers and repeated phrases by ear. The model can assign times even when the script is wrong.
+3. Drag the middle of a subtitle to move it along with its words. Drag an edge to change its start or end. Adjacent words that share a boundary move together at that edge. Hold Alt to disable snapping.
+4. Edit the text in the right panel and click outside the box to apply. Punctuation changes usually preserve timing. If the spoken words change, Studio marks the line **Needs alignment** and clears its word timings. Save before running **Align** again because it replaces the entire timeline, including manual edits.
+5. Use **Save project** to download a `.spx` file. Reopen it with **Import**. The project contains the original media, subtitles, styling and playhead position. Check the media before sharing. Undo history stays in the current session.
 
-## 导出
+| Shortcut | Action |
+| --- | --- |
+| Space / M | Play or pause / mute or unmute |
+| ↑ / ↓ | Previous or next subtitle |
+| ← / → | Seek by 40 ms, or 1 second with Shift |
+| Ctrl + mouse wheel | Zoom the timeline |
+| S / J | Split near the playhead / merge with the next subtitle |
+| Delete | Remove the selected subtitle |
+| Ctrl+Z / Ctrl+Shift+Z | Undo / redo |
+| Ctrl+F / Ctrl+S | Search / save project |
 
-- SRT 和 WebVTT 是句级字幕。JSON 保留字幕和字词起止时间，单位为秒。没有字词时间的句子标记为 `needsAlignment`。
-- ASS 保留高亮颜色和预览字号，精度为百分之一秒。实际字体由播放器决定。要生成带字幕的视频，请将 ASS 和媒体放在同一目录，在带 libass 的 FFmpeg 中运行以下命令，文件名按实际情况替换。
+## Export
+
+SRT and WebVTT store line timings. JSON includes start and end times in seconds for subtitles and words. Lines without word timings carry the `needsAlignment` flag. ASS retains highlight color and font size with centisecond timing. The player and available fonts affect rendering.
+
+To burn subtitles into a video, put the ASS file beside the media and run FFmpeg with libass support. Replace the filenames with your own.
 
 ```sh
 ffmpeg -i video.mp4 -vf "subtitles=captions.ass" -c:v libx264 -crf 18 -c:a copy output.mp4
 ```
 
-当前版本专注于单个素材的字幕编辑。视频和音频轨用于定位与回听，不会剪切源视频。支持浏览器可解码的音视频，推荐 H.264/AAC MP4、WAV、MP3。单文件不超过 512 MB 和 30 分钟，完整解码需要内存。多音轨、有延迟的封装或不兼容的编码可先转换为从零开始的单音轨 MP4。服务只监听本机回环地址。分析时向本机服务传单声道 16 kHz 音频和原稿，不上传到外部服务。
+Studio edits subtitles for one media file at a time. The video and audio tracks are playback references. Editing leaves the source file intact. Use browser-decodable media up to 512 MB and 30 minutes. H.264/AAC MP4, WAV and MP3 are good starting points. Decoding the full audio requires memory. If a file has multiple audio tracks, a delayed start or an unsupported codec, convert it to an MP4 with one audio track starting at zero.
 
-## 测试
+The server listens only on the loopback address. For alignment, the browser sends mono 16 kHz audio and your script to that local server. Studio does not upload them to a cloud service.
 
-在仓库根目录运行 `node --test tests/editor.test.mjs`。完整浏览器测试还需要本地启动默认端口的服务、Chrome、模型和 Playwright Core。测试产物写到系统临时目录。
+## Tests
+
+Run `node --test tests/editor.test.mjs` from the repository root. For the browser tests, start Studio on the default port with the model available and install Chrome. Test artifacts go to a temporary folder.
 
 ```sh
 npm install --no-save --no-package-lock playwright-core
 node tests/browser.cjs
 ```
 
-## 示例和鸣谢
+## Demo and credits
 
-- 视频取自 NASA [Aurora Australis as seen from ISS](https://svs.gsfc.nasa.gov/31281/)，ISS Expedition 67，NASA Earth Science and Remote Sensing Unit, Johnson Space Center。示例截取并裁切画面、调整亮度和饱和度。中英文测试旁白分别由本机 Microsoft Huihui Desktop 和 Microsoft Zira Desktop 合成。NASA 未参与本软件制作或背书。
-- [中文原稿](public/aurora.txt)和[英文原稿](public/aurora-en.txt)各有一份同名 JSON，存放 SPX Fast 的初始时间。打开时读取已有结果，点击「智能对齐」重新推理。播放器和模型重采样有细微差异。
-- 图标取自 [Lucide](https://lucide.dev/)，许可见 [LUCIDE-LICENSE.txt](LUCIDE-LICENSE.txt)。编辑工作流参考 [MAW](https://github.com/Moyf/moys-asr-workflow)、[Nosub](https://github.com/patui/Nosub) 和 [MioSub](https://github.com/corvo007/MioSub)。
+- Footage from NASA's [Aurora Australis as seen from ISS](https://svs.gsfc.nasa.gov/31281/), ISS Expedition 67, NASA Earth Science and Remote Sensing Unit, Johnson Space Center. The demo uses a cropped excerpt with adjusted brightness and saturation. Microsoft Zira Desktop and Microsoft Huihui Desktop synthesized the English and Mandarin narration locally. NASA did not produce or endorse Studio.
+- The [English](public/aurora-en.txt) and [Mandarin](public/aurora.txt) scripts each have a matching JSON file with SPX Fast timings. The demos load these saved results. Click **Align** to run the model again. Resampling differences can slightly change the timings.
+- Icons by [Lucide](https://lucide.dev/). See [LUCIDE-LICENSE.txt](LUCIDE-LICENSE.txt). The editing workflow draws on [MAW](https://github.com/Moyf/moys-asr-workflow), [Nosub](https://github.com/patui/Nosub) and [MioSub](https://github.com/corvo007/MioSub).
